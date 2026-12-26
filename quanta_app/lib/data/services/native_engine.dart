@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../domain/models/app_language.dart';
 import '../../domain/models/app_update_info.dart';
 import '../../domain/models/chat_settings.dart';
+import 'ios_local_engine.dart';
 
 /// Deterministic anti-crash per-model KV RAM budget & ceiling calculator.
 /// Mirrors `quanta_core/tarkh_telemetry.hpp` and `EngineProcess.kt` so UI and
@@ -1090,6 +1091,7 @@ class NativeEngine {
           defaultTargetPlatform == TargetPlatform.macOS);
 
   Future<bool> available() async {
+    if (isIOS) return IosLocalEngineService.isSupported;
     if (!isAndroid) return false;
     try {
       return await _channel.invokeMethod<bool>('available') ?? false;
@@ -1330,22 +1332,59 @@ class NativeEngine {
     }
   }
 
-  Future<List<LocalModel>> list() => _models('list');
-  Future<List<LocalModel>> import() => _models('chooseFiles');
-  Future<void> setLanguage(AppLanguage language) =>
-      _channel.invokeMethod<void>('language', language.name);
+  Future<List<LocalModel>> list() async {
+    if (isIOS) {
+      final list = await IosLocalEngineService.listModels();
+      return list.map(LocalModel.fromMap).toList(growable: false);
+    }
+    return _models('list');
+  }
 
-  Future<void> cancelImport() => _channel.invokeMethod<void>('cancelImport');
+  Future<List<LocalModel>> import() async {
+    if (isIOS) {
+      final list = await IosLocalEngineService.importModels(
+        onProgress: (name, bytes, total) {
+          _importListener?.call((name: name, bytes: bytes, total: total));
+        },
+      );
+      return list.map(LocalModel.fromMap).toList(growable: false);
+    }
+    return _models('chooseFiles');
+  }
+
+  Future<void> setLanguage(AppLanguage language) async {
+    if (isIOS) return;
+    await _channel.invokeMethod<void>('language', language.name);
+  }
+
+  Future<void> cancelImport() async {
+    if (isIOS) return;
+    await _channel.invokeMethod<void>('cancelImport');
+  }
 
   Future<List<LocalModel>> _models(String method) async {
     final list = await _channel.invokeListMethod<Map<Object?, Object?>>(method);
     return (list ?? []).map(LocalModel.fromMap).toList();
   }
 
-  Future<void> delete(String id) =>
-      _channel.invokeMethod<void>('delete', {'id': id});
+  Future<void> delete(String id) async {
+    if (isIOS) {
+      await IosLocalEngineService.deletePath(id);
+      return;
+    }
+    await _channel.invokeMethod<void>('delete', {'id': id});
+  }
 
   Future<BundleDeleteResult> deleteBundle(String id) async {
+    if (isIOS) {
+      final res = await IosLocalEngineService.deleteBundle(id);
+      return (
+        deletedCount: res.deletedCount,
+        freedBytes: res.freedBytes,
+        cacheFreedBytes: 0,
+        deletedNames: res.deletedNames,
+      );
+    }
     final map = await _channel.invokeMapMethod<String, Object?>(
       'deleteBundle',
       {'id': id},
@@ -1362,6 +1401,13 @@ class NativeEngine {
   }
 
   Future<OrphanCleanupResult> cleanupOrphans({bool dryRun = false}) async {
+    if (isIOS) {
+      return (
+        removedCount: 0,
+        freedBytes: 0,
+        removedNames: const <String>[],
+      );
+    }
     final map = await _channel.invokeMapMethod<String, Object?>(
       'cleanupOrphans',
       {'dryRun': dryRun},
@@ -1380,6 +1426,20 @@ class NativeEngine {
     int totalBytes, {
     List<String> fileNames = const [],
   }) async {
+    if (isIOS) {
+      const headroom = 512 * 1024 * 1024;
+      final stats = await IosLocalEngineService.storageStats();
+      final required = totalBytes + headroom;
+      final available = stats.availableBytes;
+      final remaining = math.max(0, available - headroom);
+      return (
+        hasEnoughSpace: available <= 0 || available >= required,
+        requiredBytes: required,
+        remainingBytes: remaining,
+        availableBytes: available,
+        headroomBytes: headroom,
+      );
+    }
     if (!isAndroid || runtimeType != NativeEngine) {
       return (
         hasEnoughSpace: true,
@@ -1478,6 +1538,35 @@ class NativeEngine {
     String modelName = '',
     required List<({String fileName, String url, int expectedBytes})> files,
   }) async {
+    if (isIOS) {
+      final res = await IosLocalEngineService.downloadBundle(
+        modelId: modelId,
+        modelName: modelName,
+        files: files,
+        onProgress: (p) {
+          _bundleDownloadListener?.call((
+            active: p['active'] == true,
+            modelId: (p['modelId'] as String?) ?? modelId,
+            fileIndex: (p['fileIndex'] as num?)?.toInt() ?? 1,
+            fileCount: (p['fileCount'] as num?)?.toInt() ?? 1,
+            fileName: (p['fileName'] as String?) ?? '',
+            fileBytes: (p['fileBytes'] as num?)?.toInt() ?? 0,
+            fileTotal: (p['fileTotal'] as num?)?.toInt() ?? 0,
+            overallFraction:
+                (p['overallFraction'] as num?)?.toDouble() ?? 0.0,
+            bytesPerSecond: (p['bytesPerSecond'] as num?)?.toDouble(),
+            etaSeconds: (p['etaSeconds'] as num?)?.toInt(),
+            resumedBytes: (p['resumedBytes'] as num?)?.toInt() ?? 0,
+            error: p['error'] as String?,
+          ));
+        },
+      );
+      return (
+        ok: res.ok,
+        downloadedCount: res.downloadedCount,
+        totalBytes: res.totalBytes,
+      );
+    }
     final map = await _channel.invokeMapMethod<String, Object?>(
       'downloadBundle',
       {
@@ -1500,8 +1589,10 @@ class NativeEngine {
     );
   }
 
-  Future<bool> cancelBundleDownload() async =>
-      await _channel.invokeMethod<bool>('cancelBundleDownload') ?? false;
+  Future<bool> cancelBundleDownload() async {
+    if (isIOS) return IosLocalEngineService.cancelDownload();
+    return await _channel.invokeMethod<bool>('cancelBundleDownload') ?? false;
+  }
 
   Future<bool> respondPairingRequest({
     required String requestId,
@@ -1583,6 +1674,15 @@ class NativeEngine {
     bool adaptiveSpeculative = true,
     bool adaptiveThermal = true,
   }) async {
+    if (isIOS) {
+      final res = await IosLocalEngineService.start(
+        modelPath: id,
+        contextSize: contextSize,
+        threads: threads,
+        kvK8v4: kvCacheFormat != KvCacheFormat.f16,
+      );
+      return (port: res.port, key: res.key, projector: res.projector);
+    }
     final map = await _channel.invokeMapMethod<String, Object?>('start', {
       'id': id,
       'projector': projectorId,
@@ -1650,6 +1750,7 @@ class NativeEngine {
   }
 
   Future<({bool running, String? error})> status() async {
+    if (isIOS) return IosLocalEngineService.status();
     final map = await _channel.invokeMapMethod<String, Object?>('status');
     return (running: map!['running'] as bool, error: map['error'] as String?);
   }
@@ -1698,6 +1799,11 @@ class NativeEngine {
   }
 
   Future<ModelDirectories?> modelDirectories() async {
+    if (isIOS) {
+      final dir = await IosLocalEngineService.modelsDirectory();
+      if (dir == null || dir.isEmpty) return null;
+      return (dropFolder: dir, internalFolder: dir);
+    }
     if (!isAndroid) return null;
     try {
       final map = await _channel.invokeMapMethod<String, Object?>(
@@ -1715,6 +1821,14 @@ class NativeEngine {
 
   Future<StorageStats?> storageStats() async {
     if (runtimeType != NativeEngine) return null;
+    if (isIOS) {
+      final stats = await IosLocalEngineService.storageStats();
+      if (stats.availableBytes <= 0 && stats.totalBytes <= 0) return null;
+      return StorageStats(
+        availableBytes: stats.availableBytes,
+        totalBytes: stats.totalBytes,
+      );
+    }
     if (!isAndroid) return null;
     try {
       final map = await _channel.invokeMapMethod<String, Object?>(
@@ -2158,7 +2272,13 @@ class NativeEngine {
     }
   }
 
-  Future<void> stop() => _channel.invokeMethod<void>('stop');
+  Future<void> stop() async {
+    if (isIOS) {
+      await IosLocalEngineService.stop();
+      return;
+    }
+    await _channel.invokeMethod<void>('stop');
+  }
 
   Future<String?> chatDirectory() =>
       _channel.invokeMethod<String>('chatDirectory');

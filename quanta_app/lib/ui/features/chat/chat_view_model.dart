@@ -332,7 +332,8 @@ class ChatViewModel extends ChangeNotifier {
 
   bool _nativeAvailable = false;
   bool get nativeAvailable => _nativeAvailable;
-  bool get showLocalLibrary => NativeEngine.isAndroid && _initialized;
+  bool get showLocalLibrary =>
+      (NativeEngine.isAndroid || _nativeAvailable) && _initialized;
   List<LocalModel> _localFiles = const [];
   List<LocalModel> get localFiles => _localFiles;
   ModelDirectories? _modelDirectories;
@@ -1829,6 +1830,9 @@ class ChatViewModel extends ChangeNotifier {
     _autoUnloadOnExit = await _prefsStore.loadAutoUnloadOnExit();
     _dismissedUpdateVersion = await _prefsStore.loadDismissedUpdateVersion();
     _nativeAvailable = await _native.available();
+    if (NativeEngine.isIOS && _nativeAvailable && !_settings.useEmbedded) {
+      _settings = _settings.copyWith(useEmbedded: true);
+    }
     if (_disposed) return;
     if (NativeEngine.isAndroid || _nativeAvailable) {
       try {

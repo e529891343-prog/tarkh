@@ -116,6 +116,32 @@ import UIKit
                     result(false)
                 case "memory", "getMemoryInfo":
                     result(self.buildMemorySnapshot())
+                case "iosModelsDirectory":
+                    let fm = FileManager.default
+                    guard let docs = fm.urls(
+                        for: .documentDirectory,
+                        in: .userDomainMask
+                    ).first else {
+                        result(nil)
+                        return
+                    }
+                    let dir = docs.appendingPathComponent("TarkhModels", isDirectory: true)
+                    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                    result(dir.path)
+                case "storageStats":
+                    let home = URL(fileURLWithPath: NSHomeDirectory())
+                    let keys: Set<URLResourceKey> = [
+                        .volumeAvailableCapacityForImportantUsageKey,
+                        .volumeTotalCapacityKey,
+                    ]
+                    let values = try? home.resourceValues(forKeys: keys)
+                    let available = Int(values?.volumeAvailableCapacityForImportantUsage ?? 0)
+                    let total = Int(values?.volumeTotalCapacity ?? 0)
+                    result([
+                        "availableBytes": available,
+                        "totalBytes": total,
+                        "partBytesByFile": [String: Int](),
+                    ])
                 case "openUrl":
                     let raw = (args["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     if (raw.hasPrefix("https://") || raw.hasPrefix("http://")),
