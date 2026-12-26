@@ -118,7 +118,6 @@ class IosLocalEngineService {
     try {
       picked = await FilePicker.pickFiles(
         type: FileType.any,
-        allowMultiple: true,
       );
     } catch (_) {
       return const [];
@@ -238,10 +237,11 @@ class IosLocalEngineService {
         final append = response.statusCode == 206 && existing > 0;
         if (!append && await part.exists()) await part.delete();
         final offset = append ? existing : 0;
+        final contentLength = response.contentLength;
         final fileTotal = f.expectedBytes > 0
             ? f.expectedBytes
-            : (response.contentLength >= 0
-                  ? offset + response.contentLength
+            : (contentLength != null && contentLength >= 0
+                  ? offset + contentLength
                   : 0);
         final sink = part.openWrite(
           mode: append ? FileMode.append : FileMode.write,
