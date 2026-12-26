@@ -5,10 +5,15 @@ on:
 
 jobs:
   probe:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-14, macos-15]
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Show macOS runner
         run: |
+          echo "runner=${{ matrix.runner }}"
           uname -a
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
