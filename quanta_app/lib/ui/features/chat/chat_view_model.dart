@@ -3250,7 +3250,7 @@ class ChatViewModel extends ChangeNotifier {
         if (stats != null) _storageStats = stats;
       } catch (_) {}
       return null;
-    } on Exception catch (error) {
+    } catch (error) {
       await _native.consumeTerminalDownloadState().catchError((Object _) => null);
       _setError(UiErrorKind.download, _message(error));
       return null;

@@ -32,11 +32,32 @@ class IosLocalEngineService {
     return i < 0 ? '' : name.substring(i).toLowerCase();
   }
 
+  static String? _fallbackModelsDirectory() {
+    final home = Platform.environment['HOME'];
+    if (home != null && home.isNotEmpty) {
+      return '$home/Documents/TarkhModels';
+    }
+    try {
+      return '${Directory.systemTemp.parent.path}'
+          '${Platform.pathSeparator}Documents${Platform.pathSeparator}TarkhModels';
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<String?> modelsDirectory() async {
     if (_modelsDir != null) return _modelsDir;
+    String? dir;
     try {
-      final dir = await _channel.invokeMethod<String>('iosModelsDirectory');
-      if (dir == null || dir.isEmpty) return null;
+      dir = await _channel.invokeMethod<String>('iosModelsDirectory');
+    } catch (_) {
+      dir = null;
+    }
+    if (dir == null || dir.isEmpty) {
+      dir = _fallbackModelsDirectory();
+    }
+    if (dir == null || dir.isEmpty) return null;
+    try {
       await Directory(dir).create(recursive: true);
       _modelsDir = dir;
       return dir;
@@ -194,7 +215,7 @@ class IosLocalEngineService {
   }) async {
     final dirPath = await modelsDirectory();
     if (dirPath == null) {
-      throw StateError('iOS model directory is unavailable.');
+      throw Exception('iOS model directory is unavailable.');
     }
     _cancelDownload = false;
     final client = http.Client();
@@ -207,7 +228,7 @@ class IosLocalEngineService {
     );
     try {
       for (var index = 0; index < files.length; index++) {
-        if (_cancelDownload) throw StateError('cancelled');
+        if (_cancelDownload) throw Exception('cancelled');
         final f = files[index];
         final safeName = _baseName(f.fileName);
         if (safeName.isEmpty) continue;
@@ -251,7 +272,7 @@ class IosLocalEngineService {
         var lastTick = -1000;
         try {
           await for (final chunk in response.stream) {
-            if (_cancelDownload) throw StateError('cancelled');
+            if (_cancelDownload) throw Exception('cancelled');
             sink.add(chunk);
             written += chunk.length;
             final elapsed = sw.elapsedMilliseconds;
@@ -336,18 +357,23 @@ class IosLocalEngineService {
   }) async {
     const ffi = AppleEngineFfi();
     if (!ffi.isSupported) {
-      throw StateError('Apple quanta_core FFI is not linked into this build.');
+      throw Exception('Apple quanta_core FFI is not linked into this build.');
     }
-    final port = ffi.startEmbedded(
-      AppleEmbeddedConfig(
-        modelPath: modelPath,
-        alias: 'quanta-local',
-        port: 0,
-        threads: threads,
-        maxCtx: contextSize,
-        kvK8v4: kvK8v4,
-      ),
-    );
+    final int port;
+    try {
+      port = ffi.startEmbedded(
+        AppleEmbeddedConfig(
+          modelPath: modelPath,
+          alias: 'quanta-local',
+          port: 0,
+          threads: threads,
+          maxCtx: contextSize,
+          kvK8v4: kvK8v4,
+        ),
+      );
+    } catch (error) {
+      throw Exception('Failed to start embedded engine: $error');
+    }
     return (port: port, key: '', projector: null);
   }
 
